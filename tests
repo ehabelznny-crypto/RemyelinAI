@@ -1,0 +1,374 @@
+"""
+tests/test_readiness.py
+========================
+Milestone 5 — اختبارات الجاهزية الفعلية (Smoke Tests + حالات حدية)
+Multiple Sclerosis (MS) Clinical Decision-Support & Evidence-Synthesis Platform
+
+تشغيل: من جذر المشروع
+    pytest tests/ -v
+
+هذه الاختبارات حقيقية التنفيذ (لا `pass` ولا تمويه)؛ تغطي:
+  1) Smoke Tests أساسية لكل ملف (schemas / knowledge_engine / pipeline / main).
+  2) حالات حدية: بيانات ناقصة بالكامل تقريباً (minimal case)، وتعطل مصدر
+     خارجي واحد جزئياً، وتعطل كل المصادر الأربعة كلياً — في كل الحالات
+     يجب أن يكتمل خط الأنابيب دون انهيار، مع شفافية كاملة عن أي فشل.
+  3) ضمان عدم كسر ضوابط السلامة (إخفاء الهوية، منع الاختلاق، مرجعية الطبيب).
+
+لا تتطلب هذه الاختبارات أي اتصال شبكي فعلي بمصادر خارجية (PubMed/Europe PMC/
+ClinicalTrials.gov/OpenAlex)؛ تُحاكى استجاباتها عبر `respx` لضمان قابلية
+تشغيل الاختبارات في أي بيئة CI/CD دون اعتماد على جاهزية خدمات طرف ثالث.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+
+import httpx
+import pytest
+import respx
+from pydantic import ValidationError
+
+# السماح باستيراد وحدات المشروع عند تشغيل pytest من جذر المشروع أو من tests/
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from schemas import (  # noqa: E402
+    ClinicalCase,
+    DiseaseCourse,
+    DiseaseCourseAxis,
+    DMTClass,
+    DMTHistoryEntry,
+    JCVAntibodyStatus,
+    LabsBiomarkersAxis,
+    OCBStatus,
+    TreatmentHistoryAxis,
+    parse_clinical_case,
+)
+from knowledge_engine import (  # noqa: E402
+    DEFAULT_CONFIG,
+    APIConfig,
+    EvidenceSource,
+    FabricatedIdentifierError,
+    IdentifierType,
+    StructuredQuery,
+    assert_no_fabricated_identifiers,
+    retrieve_evidence,
+)
+from pipeline import (  # noqa: E402
+    PHYSICIAN_AUTHORITY_DISCLAIMER,
+    stage1_clinical_fingerprint,
+    run_full_pipeline,
+)
+
+import main as main_module  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+
+# ============================================================================
+# أدوات مساعدة مشتركة للاختبارات
+# ============================================================================
+
+def _fast_config(max_retries: int = 0) -> APIConfig:
+    """تهيئة اختبار سريعة: بلا إعادة محاولة وبلا انتظار فعلي، لتسريع الاختبارات
+    التي تتعمّد محاكاة فشل الاتصال."""
+    cfg = APIConfig()
+    cfg.MAX_RETRIES = max_retries
+    cfg.BACKOFF_BASE_SECONDS = 0.01
+    return cfg
+
+
+def _mock_all_sources_success(empty: bool = True) -> None:
+    """يُسجَّل داخل سياق respx.mock نشط؛ يُهيّئ استجابات ناجحة فارغة للمصادر
+    الأربعة (يكفي لاختبارات لا تتعلق بمحتوى الأدلة نفسها)."""
+    respx.get(DEFAULT_CONFIG.PUBMED_ESEARCH_URL).mock(
+        return_value=httpx.Response(200, json={"esearchresult": {"idlist": []}})
+    )
+    respx.get(DEFAULT_CONFIG.EUROPE_PMC_SEARCH_URL).mock(
+        return_value=httpx.Response(200, json={"resultList": {"result": []}})
+    )
+    respx.get(DEFAULT_CONFIG.CLINICALTRIALS_SEARCH_URL).mock(
+        return_value=httpx.Response(200, json={"studies": []})
+    )
+    respx.get(DEFAULT_CONFIG.OPENALEX_WORKS_URL).mock(
+        return_value=httpx.Response(200, json={"results": []})
+    )
+
+
+def _mock_all_sources_down() -> None:
+    """يُحاكي تعطل كل المصادر الأربعة الخارجية كلياً (HTTP 500)."""
+    respx.get(DEFAULT_CONFIG.PUBMED_ESEARCH_URL).mock(return_value=httpx.Response(500))
+    respx.get(DEFAULT_CONFIG.EUROPE_PMC_SEARCH_URL).mock(return_value=httpx.Response(500))
+    respx.get(DEFAULT_CONFIG.CLINICALTRIALS_SEARCH_URL).mock(return_value=httpx.Response(500))
+    respx.get(DEFAULT_CONFIG.OPENALEX_WORKS_URL).mock(return_value=httpx.Response(500))
+
+
+# ============================================================================
+# 1) Smoke Tests — schemas.py
+# ============================================================================
+
+class TestSchemasSmoke:
+    def test_minimal_case_constructs_successfully(self):
+        case = ClinicalCase(case_id="MS-CASE-SMOKE0001")
+        assert case.case_id == "MS-CASE-SMOKE0001"
+        assert case.disease_course.disease_course == DiseaseCourse.UNKNOWN
+
+    def test_invalid_case_id_rejected(self):
+        with pytest.raises(ValidationError):
+            ClinicalCase(case_id="not-a-valid-id")
+
+    def test_extra_pii_field_rejected(self):
+        with pytest.raises(ValidationError):
+            ClinicalCase.model_validate({"case_id": "MS-CASE-SMOKE0002", "patient_name": "John Doe"})
+
+    def test_edss_non_half_step_rejected(self):
+        with pytest.raises(ValidationError):
+            DiseaseCourseAxis(current_edss=3.3)
+
+    def test_double_current_dmt_rejected(self):
+        with pytest.raises(ValidationError):
+            TreatmentHistoryAxis(dmt_history=[
+                DMTHistoryEntry(drug_class=DMTClass.NATALIZUMAB, is_current=True),
+                DMTHistoryEntry(drug_class=DMTClass.ANTI_CD20, is_current=True),
+            ])
+
+    def test_parse_clinical_case_helper_roundtrip(self):
+        raw = {"case_id": "MS-CASE-SMOKE0003", "labs_biomarkers": {"ocb_status": "positive"}}
+        case = parse_clinical_case(raw)
+        assert case.labs_biomarkers.ocb_status == OCBStatus.POSITIVE
+
+
+# ============================================================================
+# 2) Smoke Tests — knowledge_engine.py
+# ============================================================================
+
+class TestKnowledgeEngineSmoke:
+    def test_guideline_layer_has_no_fabricated_citations(self):
+        from knowledge_engine import ALL_GUIDELINE_CRITERIA
+        assert len(ALL_GUIDELINE_CRITERIA) >= 10
+        assert all(c.citation is None for c in ALL_GUIDELINE_CRITERIA)
+
+    def test_fabricated_identifier_guard_catches_bad_pmid(self):
+        from knowledge_engine import EvidenceItem
+        bad_item = EvidenceItem.model_construct(
+            source=EvidenceSource.PUBMED, identifier_type=IdentifierType.PMID,
+            identifier_value="NOT-A-REAL-PMID", title=None, publication_year=None,
+            venue_or_registry=None, url=None, study_type_or_phase=None,
+            recruitment_status=None, retrieved_at_utc="x",
+        )
+        with pytest.raises(FabricatedIdentifierError):
+            assert_no_fabricated_identifiers([bad_item])
+
+    @respx.mock
+    def test_retrieve_evidence_success_path(self):
+        _mock_all_sources_success()
+        result = asyncio.run(retrieve_evidence(StructuredQuery(free_text_terms=["test"]), _fast_config()))
+        assert result.all_sources_failed is False
+        assert result.partial_failure is False
+        assert_no_fabricated_identifiers(result.all_items)
+
+
+# ============================================================================
+# 3) Smoke Tests — pipeline.py
+# ============================================================================
+
+class TestPipelineSmoke:
+    def test_stage1_runs_on_minimal_case(self):
+        case = ClinicalCase(case_id="MS-CASE-SMOKE0004")
+        fp = stage1_clinical_fingerprint(case)
+        assert fp.case_id == "MS-CASE-SMOKE0004"
+        assert 0.0 <= fp.data_completeness_percent <= 100.0
+
+    @respx.mock
+    def test_full_pipeline_happy_path(self):
+        _mock_all_sources_success()
+        case = ClinicalCase(
+            case_id="MS-CASE-SMOKE0005",
+            disease_course=DiseaseCourseAxis(disease_course=DiseaseCourse.RRMS, current_edss=2.0),
+        )
+        report = asyncio.run(run_full_pipeline(case, _fast_config()))
+        assert report.case_id == "MS-CASE-SMOKE0005"
+        assert report.physician_authority_disclaimer == PHYSICIAN_AUTHORITY_DISCLAIMER
+        assert report.retrieval_had_source_failures is False
+
+
+# ============================================================================
+# 4) Smoke Tests — main.py (FastAPI)
+# ============================================================================
+
+class TestAPISmoke:
+    client = TestClient(main_module.app)
+
+    def test_health_endpoint(self):
+        r = self.client.get("/health")
+        assert r.status_code == 200
+        assert r.json()["status"] == "ok"
+
+    def test_index_html_served(self):
+        r = self.client.get("/")
+        assert r.status_code == 200
+        assert "<html" in r.text.lower()
+
+    def test_analyze_invalid_case_id_returns_422_not_500(self):
+        r = self.client.post("/analyze", json={"case_id": "bad id!"})
+        assert r.status_code == 422
+        assert "errors" in r.json()["detail"]
+
+    @respx.mock
+    def test_analyze_happy_path_returns_200(self):
+        _mock_all_sources_success()
+        r = self.client.post("/analyze", json={"case_id": "MS-CASE-SMOKE0006"})
+        assert r.status_code == 200
+        data = r.json()
+        assert data["case_id"] == "MS-CASE-SMOKE0006"
+        assert "physician_authority_disclaimer" in data
+
+
+# ============================================================================
+# 5) حالات حدية (Edge Cases) — القسم الإلزامي الأهم في Milestone 5
+# ============================================================================
+
+class TestEdgeCaseMissingData:
+    """حالة حدية: بيانات شبه كاملة الغياب (لا MRI، لا أعراض، لا تحاليل، لا
+    تاريخ علاجي). يجب أن يكتمل خط الأنابيب بالكامل دون أي استثناء، مع توليد
+    فجوات رعاية وتنبيهات فحص تفريقي مناسبة بدل الانهيار أو افتراض بيانات."""
+
+    def test_minimal_case_does_not_crash_stage1(self):
+        case = ClinicalCase(case_id="MS-CASE-EDGE0001")
+        fp = stage1_clinical_fingerprint(case)
+        # يجب أن تتولّد فجوات رعاية متعددة بسبب غياب كل شيء تقريباً
+        assert len(fp.auto_generated_care_gaps) >= 3
+        # يجب أن يظهر تنبيه فحص تفريقي بسبب غياب MRI والأعراض معاً
+        triggered_texts = " ".join(a.triggered_by for a in fp.differential_screening_alerts)
+        assert "MRI" in triggered_texts or "أعراض" in triggered_texts
+        # نسبة الاكتمال يجب أن تكون منخفضة جداً وليست مُلفَّقة كعالية
+        assert fp.data_completeness_percent < 50.0
+
+    @respx.mock
+    def test_minimal_case_full_pipeline_completes_without_exception(self):
+        _mock_all_sources_success()
+        case = ClinicalCase(case_id="MS-CASE-EDGE0002")
+        # لا يجب أن يرفع run_full_pipeline أي استثناء رغم غياب كل البيانات الإكلينيكية تقريباً
+        report = asyncio.run(run_full_pipeline(case, _fast_config()))
+        assert report.case_id == "MS-CASE-EDGE0002"
+        assert report.fingerprint.data_completeness_percent < 50.0
+        # مصفوفة العلاجات تبقى كاملة (11 فئة) حتى بلا أي تاريخ علاجي موثّق
+        assert len(report.treatment_options_matrix.rows) == 11
+
+    @respx.mock
+    def test_minimal_case_via_api_returns_200_not_500(self):
+        _mock_all_sources_success()
+        client = TestClient(main_module.app)
+        r = client.post("/analyze", json={"case_id": "MS-CASE-EDGE0003"})
+        assert r.status_code == 200, f"يجب أن تنجح حتى مع بيانات شبه فارغة، لكن تم إرجاع: {r.text}"
+
+
+class TestEdgeCaseExternalSourceOutage:
+    """حالة حدية: تعطل مصدر بحثي خارجي واحد (أو أكثر) أثناء الاسترجاع. يجب أن
+    يستمر خط الأنابيب بالمصادر الناجحة، مع تعليم صريح للفشل الجزئي وليس
+    إخفاءه خلف نتيجة فارغة صامتة."""
+
+    @respx.mock
+    def test_single_source_down_flagged_as_partial_failure(self):
+        respx.get(DEFAULT_CONFIG.PUBMED_ESEARCH_URL).mock(return_value=httpx.Response(200, json={"esearchresult": {"idlist": []}}))
+        respx.get(DEFAULT_CONFIG.EUROPE_PMC_SEARCH_URL).mock(return_value=httpx.Response(503))  # تعطل مصدر واحد فقط
+        respx.get(DEFAULT_CONFIG.CLINICALTRIALS_SEARCH_URL).mock(return_value=httpx.Response(200, json={"studies": []}))
+        respx.get(DEFAULT_CONFIG.OPENALEX_WORKS_URL).mock(return_value=httpx.Response(200, json={"results": []}))
+
+        result = asyncio.run(retrieve_evidence(StructuredQuery(), _fast_config()))
+        assert result.partial_failure is True
+        assert result.all_sources_failed is False
+        failed_sources = [r.source for r in result.per_source_results if not r.succeeded]
+        assert EvidenceSource.EUROPE_PMC in failed_sources
+        succeeded_sources = [r.source for r in result.per_source_results if r.succeeded]
+        assert len(succeeded_sources) == 3  # باقي المصادر الثلاثة نجحت رغم تعطل واحد
+
+    @respx.mock
+    def test_all_sources_down_pipeline_still_completes(self):
+        """أقصى حالة حدية: تعطل كل المصادر الأربعة الخارجية كلياً. يجب ألا
+        ينهار خط الأنابيب، بل يُكمل بتقرير يُظهر صراحة غياب الأدلة الحية مع
+        الاحتفاظ ببنود المعايير المرجعية الثابتة (التي لا تعتمد على الشبكة)."""
+        _mock_all_sources_down()
+        case = ClinicalCase(
+            case_id="MS-CASE-EDGE0004",
+            disease_course=DiseaseCourseAxis(disease_course=DiseaseCourse.RRMS, activity_status="active"),
+        )
+        report = asyncio.run(run_full_pipeline(case, _fast_config(max_retries=0)))
+
+        assert report.retrieval_had_source_failures is True
+
+        trial_or_lit_groups = [
+            g for g in report.leveled_evidence
+            if g.level.value in ("clinical_trial_registry", "peer_reviewed_literature")
+        ]
+        assert all(len(g.literature_items) == 0 for g in trial_or_lit_groups), (
+            "عند تعطل كل المصادر، يجب ألا تظهر أي عناصر أدلة حيّة مُلفَّقة لتعويض الفشل."
+        )
+
+        guideline_groups = [g for g in report.leveled_evidence if g.level.value == "guideline_recommendation"]
+        assert len(guideline_groups) == 1 and len(guideline_groups[0].guideline_items) > 0, (
+            "بنود المعايير المرجعية الثابتة يجب أن تبقى متاحة لأنها لا تعتمد على الشبكة إطلاقاً."
+        )
+
+        assert report.physician_authority_disclaimer == PHYSICIAN_AUTHORITY_DISCLAIMER
+
+    @respx.mock
+    def test_all_sources_down_via_api_still_returns_200_with_transparency(self):
+        """حتى عند الفشل الشبكي الكامل، الـAPI يجب ألا يُرجع 500 أو يُعلّق
+        الطلب؛ بل يُعيد تقريراً صالحاً 200 يُفصح صراحة عن الفشل عبر
+        retrieval_had_source_failures=True بدل إخفائه."""
+        _mock_all_sources_down()
+        client = TestClient(main_module.app)
+        r = client.post("/analyze", json={"case_id": "MS-CASE-EDGE0005"})
+        assert r.status_code == 200
+        data = r.json()
+        assert data["retrieval_had_source_failures"] is True
+
+
+class TestEdgeCaseTimeoutAndRetry:
+    """حالة حدية إضافية: مهلة اتصال متكررة (timeout) من مصدر واحد — يجب أن
+    تُستنفد إعادة المحاولة المحدودة بالضبط كما هو مُهيَّأ، دون محاولات غير
+    منتهية ودون كسر الاستعلام بالكامل."""
+
+    @respx.mock
+    def test_timeout_retries_exact_count_then_fails_gracefully(self):
+        route = respx.get(DEFAULT_CONFIG.PUBMED_ESEARCH_URL)
+        route.mock(side_effect=httpx.TimeoutException("simulated"))
+        respx.get(DEFAULT_CONFIG.EUROPE_PMC_SEARCH_URL).mock(return_value=httpx.Response(200, json={"resultList": {"result": []}}))
+        respx.get(DEFAULT_CONFIG.CLINICALTRIALS_SEARCH_URL).mock(return_value=httpx.Response(200, json={"studies": []}))
+        respx.get(DEFAULT_CONFIG.OPENALEX_WORKS_URL).mock(return_value=httpx.Response(200, json={"results": []}))
+
+        cfg = _fast_config(max_retries=2)
+        result = asyncio.run(retrieve_evidence(StructuredQuery(), cfg))
+
+        assert route.call_count == 3  # المحاولة الأصلية + محاولتان بالضبط
+        pubmed_result = next(r for r in result.per_source_results if r.source == EvidenceSource.PUBMED)
+        assert pubmed_result.succeeded is False
+        assert result.partial_failure is True  # PubMed فشل لكن البقية نجح
+
+
+# ============================================================================
+# 6) ضوابط السلامة عبر طبقات النظام مجتمعة (Cross-Layer Safety Invariants)
+# ============================================================================
+
+class TestCrossLayerSafetyInvariants:
+    @respx.mock
+    def test_disclaimer_present_and_immutable_in_every_report(self):
+        _mock_all_sources_success()
+        case = ClinicalCase(case_id="MS-CASE-EDGE0006")
+        report = asyncio.run(run_full_pipeline(case, _fast_config()))
+        assert report.physician_authority_disclaimer == PHYSICIAN_AUTHORITY_DISCLAIMER
+        with pytest.raises(ValidationError):
+            report.physician_authority_disclaimer = "نص مختلف"
+
+    def test_no_pii_field_possible_anywhere_in_schema(self):
+        """يتأكد أن أي محاولة لإدخال حقل خارج المخطط المعرَّف (مثل اسم أو
+        تاريخ ميلاد) تُرفض من جذر النموذج بفضل extra='forbid'."""
+        forbidden_attempts = [
+            {"case_id": "MS-CASE-EDGE0007", "name": "Jane Doe"},
+            {"case_id": "MS-CASE-EDGE0008", "date_of_birth": "1990-01-01"},
+            {"case_id": "MS-CASE-EDGE0009", "national_id": "123456789"},
+        ]
+        for attempt in forbidden_attempts:
+            with pytest.raises(ValidationError):
+                ClinicalCase.model_validate(attempt)
