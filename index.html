@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>منصة دعم القرار السريري وتوليف الأدلة — التصلب المتعدد</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --surface: #1e293b;
+    --surface-2: #273449;
+    --border: #334155;
+    --text: #e2e8f0;
+    --text-muted: #94a3b8;
+    --accent: #38bdf8;
+    --accent-2: #a78bfa;
+    --warn-bg: #451a1a;
+    --warn-border: #7f1d1d;
+    --warn-text: #fecaca;
+    --ok-bg: #052e1f;
+    --ok-border: #065f46;
+    --ok-text: #6ee7b7;
+    --disclaimer-bg: #3b2f05;
+    --disclaimer-border: #92670a;
+    --disclaimer-text: #fde68a;
+    --radius: 10px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: "Segoe UI", Tahoma, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.6;
+    padding: 24px;
+  }
+  .container { max-width: 1100px; margin: 0 auto; }
+  header { margin-bottom: 20px; }
+  header h1 { font-size: 1.4rem; margin: 0 0 6px; }
+  header p { color: var(--text-muted); margin: 0; font-size: 0.92rem; }
+
+  .disclaimer-banner {
+    background: var(--disclaimer-bg);
+    border: 1px solid var(--disclaimer-border);
+    color: var(--disclaimer-text);
+    border-radius: var(--radius);
+    padding: 12px 16px;
+    margin: 16px 0;
+    font-size: 0.92rem;
+  }
+
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    margin-bottom: 18px;
+  }
+  .panel h2 {
+    font-size: 1.05rem;
+    margin: 0 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .badge {
+    display: inline-block;
+    font-size: 0.72rem;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+  }
+
+  textarea#case-input {
+    width: 100%;
+    min-height: 260px;
+    background: #0b1220;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px;
+    font-family: var(--mono);
+    font-size: 0.82rem;
+    resize: vertical;
+  }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+  button {
+    cursor: pointer;
+    border: none;
+    border-radius: var(--radius);
+    padding: 10px 16px;
+    font-size: 0.88rem;
+    font-weight: 600;
+    transition: opacity .15s ease;
+  }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  button.primary { background: var(--accent); color: #022430; }
+  button.secondary { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+  button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--border); }
+  button:hover:not(:disabled) { opacity: 0.88; }
+
+  #status-line { margin-top: 10px; font-size: 0.85rem; color: var(--text-muted); min-height: 1.3em; }
+
+  .error-box {
+    background: var(--warn-bg);
+    border: 1px solid var(--warn-border);
+    color: var(--warn-text);
+    border-radius: var(--radius);
+    padding: 12px;
+    white-space: pre-wrap;
+    font-family: var(--mono);
+    font-size: 0.82rem;
+  }
+
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 760px) { .grid-2 { grid-template-columns: 1fr; } }
+
+  .kv { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px dashed var(--border); font-size: 0.9rem; }
+  .kv:last-child { border-bottom: none; }
+  .kv .k { color: var(--text-muted); }
+
+  ul.flag-list { margin: 6px 0 0; padding-inline-start: 18px; }
+  ul.flag-list li { margin-bottom: 8px; font-size: 0.88rem; }
+  ul.flag-list li .meta { display: block; color: var(--text-muted); font-size: 0.78rem; margin-top: 2px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  th, td { text-align: right; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--text-muted); font-weight: 600; white-space: nowrap; }
+  tr.contraindicated { background: rgba(127, 29, 29, 0.25); }
+  tr.flagged { background: rgba(56, 189, 248, 0.07); }
+  .pill { display: inline-block; font-size: 0.7rem; padding: 1px 8px; border-radius: 999px; margin-inline-start: 4px; }
+  .pill.danger { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-border); }
+  .pill.info { background: var(--surface-2); color: var(--accent); border: 1px solid var(--border); }
+
+  .evidence-group { margin-bottom: 16px; }
+  .evidence-group h3 { font-size: 0.95rem; margin: 0 0 4px; color: var(--accent-2); }
+  .caveat { color: var(--text-muted); font-size: 0.8rem; margin-bottom: 8px; }
+  .evidence-item {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+    font-size: 0.86rem;
+  }
+  .evidence-item a { color: var(--accent); text-decoration: none; }
+  .evidence-item a:hover { text-decoration: underline; }
+  .evidence-item .meta { color: var(--text-muted); font-size: 0.78rem; margin-top: 4px; }
+  .empty-note { color: var(--text-muted); font-size: 0.85rem; font-style: italic; }
+
+  footer { color: var(--text-muted); font-size: 0.78rem; text-align: center; margin-top: 28px; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header>
+    <h1>منصة دعم القرار السريري وتوليف الأدلة — التصلب المتعدد (MS)</h1>
+    <p>أداة معلوماتية للطبيب المعالج. تعرض السجل الطولي للحالة، مصفوفة الربط المعرفي، مقارنة الخيارات العلاجية، والمراجع المصنَّفة بمستوى الدليل.</p>
+  </header>
+
+  <div class="disclaimer-banner" id="static-disclaimer">
+    ⚠️ هذه المنصة أداة دعم معلوماتي وتوليف أدلة فقط، وليست تشخيصاً أو قراراً علاجياً نهائياً.
+    جميع الاستنتاجات التشخيصية والعلاجية تقع حصراً ضمن مسؤولية الطبيب المعالج المباشر للحالة.
+  </div>
+
+  <div class="panel">
+    <h2>إدخال بيانات الحالة <span class="badge" id="health-badge">— جاري فحص الجاهزية…</span></h2>
+    <p style="color:var(--text-muted); font-size:0.85rem; margin-top:-6px;">
+      أدخل JSON مطابق لمخطط <code>ClinicalCase</code> (Case ID فقط، بلا أي بيانات تعريفية شخصية).
+    </p>
+    <textarea id="case-input" spellcheck="false"></textarea>
+    <div class="controls">
+      <button class="primary" id="run-btn">▶ تشغيل التحليل (POST /analyze)</button>
+      <button class="secondary" id="sample-btn">تحميل مثال افتراضي</button>
+      <button class="ghost" id="health-btn">فحص الجاهزية (GET /health)</button>
+      <button class="secondary" id="export-json-btn" disabled>⬇ تصدير التقرير (JSON)</button>
+      <button class="secondary" id="export-text-btn" disabled>⬇ تصدير ملخص نصي</button>
+    </div>
+    <div id="status-line"></div>
+  </div>
+
+  <div id="error-panel" class="panel" style="display:none;">
+    <h2>⚠️ خطأ</h2>
+    <div class="error-box" id="error-box"></div>
+  </div>
+
+  <div id="results" style="display:none;">
+
+    <div class="panel">
+      <h2>التقرير الموحّد — <span id="report-case-id"></span></h2>
+      <div class="disclaimer-banner" id="report-disclaimer"></div>
+      <div class="kv"><span class="k">تاريخ التوليد (UTC)</span><span id="report-generated-at"></span></div>
+      <div class="kv"><span class="k">نسبة اكتمال البيانات</span><span id="report-completeness"></span></div>
+      <div class="kv"><span class="k">حدث فشل جزئي في أحد مصادر الاسترجاع؟</span><span id="report-source-failure"></span></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <h2>1️⃣ البصمة الإكلينيكية (السجل الطولي)</h2>
+        <div class="kv"><span class="k">مسار المرض</span><span id="fp-disease-course"></span></div>
+        <div class="kv"><span class="k">النشاط</span><span id="fp-activity"></span></div>
+        <div class="kv"><span class="k">EDSS</span><span id="fp-edss"></span></div>
+        <h3 style="font-size:0.9rem; margin-top:14px;">فجوات الرعاية المُكتشفة آلياً</h3>
+        <ul class="flag-list" id="fp-care-gaps"></ul>
+        <h3 style="font-size:0.9rem; margin-top:14px;">نتائج عرضية موثّقة</h3>
+        <ul class="flag-list" id="fp-incidental"></ul>
+      </div>
+
+      <div class="panel">
+        <h2>🔎 تنبيهات فحص تفريقي <span class="badge">اعتبارات استبعاد، وليست تشخيصاً</span></h2>
+        <ul class="flag-list" id="fp-differential"></ul>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>3️⃣ مصفوفة مقارنة الخيارات العلاجية والسلامة والمراقبة</h2>
+      <p class="caveat" id="matrix-note"></p>
+      <div style="overflow-x:auto;">
+        <table id="matrix-table">
+          <thead>
+            <tr>
+              <th>الفئة الدوائية</th>
+              <th>اعتبارات السلامة العامة</th>
+              <th>اعتبارات المراقبة</th>
+              <th>صلة بهذه الحالة</th>
+            </tr>
+          </thead>
+          <tbody id="matrix-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>2️⃣ + 4️⃣ مصفوفة الربط المعرفي والمراجع المصنَّفة بمستوى الدليل</h2>
+      <div id="evidence-groups"></div>
+    </div>
+
+  </div>
+
+  <footer>
+    Milestone 4 — FastAPI backend (GET /health · POST /analyze) + واجهة تفاعلية خفيفة بلا اعتماديات خارجية.
+  </footer>
+
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const el = (id) => document.getElementById(id);
+  const runBtn = el("run-btn");
+  const sampleBtn = el("sample-btn");
+  const healthBtn = el("health-btn");
+  const exportJsonBtn = el("export-json-btn");
+  const exportTextBtn = el("export-text-btn");
+  const caseInput = el("case-input");
+  const statusLine = el("status-line");
+  const errorPanel = el("error-panel");
+  const errorBox = el("error-box");
+  const resultsEl = el("results");
+  const healthBadge = el("health-badge");
+
+  let lastReport = null;
+
+  const SAMPLE_CASE = {
+    case_id: "MS-CASE-7F3A9B21",
+    disease_course: {
+      disease_course: "RRMS",
+      activity_status: "active",
+      progression_status: "not_applicable",
+      current_edss: 3.0,
+      relapse_history: [
+        { months_since_onset: 6, functional_systems_involved: ["pyramidal"], residual_deficit: true }
+      ]
+    },
+    symptoms: {
+      symptoms: [
+        { functional_system: "pyramidal", description: "ضعف خفيف بالطرف السفلي الأيسر", severity: "moderate" }
+      ],
+      fatigue_present: true
+    },
+    mri: {
+      studies: [
+        {
+          brain_performed: true,
+          spinal_cord_performed: false,
+          lesion_findings: [
+            { location: "periventricular", lesion_count: 5, gadolinium_enhancing: false },
+            { location: "infratentorial", lesion_count: 1, gadolinium_enhancing: true }
+          ],
+          comparison_to_prior_available: false
+        }
+      ],
+      dissemination_in_space_flag: true
+    },
+    labs_biomarkers: {
+      ocb_status: "positive",
+      jcv_antibody_status: "not_tested",
+      anti_aqp4_status: "not_tested",
+      nfl_results: [{ specimen: "serum", value_pg_ml: 18.4 }]
+    },
+    treatment_history: {
+      dmt_history: [
+        { drug_class: "natalizumab", is_current: true }
+      ],
+      pregnancy_status: "unknown"
+    }
+  };
+
+  function setStatus(text) { statusLine.textContent = text; }
+
+  function showError(message) {
+    errorBox.textContent = message;
+    errorPanel.style.display = "block";
+    resultsEl.style.display = "none";
+  }
+
+  function hideError() {
+    errorPanel.style.display = "none";
+  }
+
+  function loadSample() {
+    caseInput.value = JSON.stringify(SAMPLE_CASE, null, 2);
+  }
+
+  async function checkHealth() {
+    try {
+      const resp = await fetch("/health");
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      const data = await resp.json();
+      healthBadge.textContent = "✅ الخدمة جاهزة — v" + data.schema_version;
+    } catch (err) {
+      healthBadge.textContent = "⚠️ تعذّر الوصول إلى /health";
+    }
+  }
+
+  function renderKeyList(ulId, items, renderFn, emptyText) {
+    const ul = el(ulId);
+    ul.innerHTML = "";
+    if (!items || items.length === 0) {
+      const li = document.createElement("li");
+      li.className = "empty-note";
+      li.textContent = emptyText;
+      ul.appendChild(li);
+      return;
+    }
+    items.forEach((item) => {
+      const li = document.createElement("li");
+      li.innerHTML = renderFn(item);
+      ul.appendChild(li);
+    });
+  }
+
+  function escapeHtml(str) {
+    if (str === null || str === undefined) return "";
+    return String(str)
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;");
+  }
+
+  function renderReport(report) {
+    lastReport = report;
+    hideError();
+    resultsEl.style.display = "block";
+
+    el("report-case-id").textContent = report.case_id;
+    el("report-disclaimer").textContent = report.physician_authority_disclaimer;
+    el("report-generated-at").textContent = report.generated_at_utc;
+    el("report-completeness").textContent = report.fingerprint.data_completeness_percent + "%";
+    el("report-source-failure").innerHTML = report.retrieval_had_source_failures
+      ? '<span class="pill danger">نعم — تحقق من تفاصيل المصادر أدناه</span>'
+      : '<span class="pill info">لا — كل المصادر استجابت</span>';
+
+    const fp = report.fingerprint;
+    el("fp-disease-course").textContent = fp.disease_course_summary;
+    el("fp-activity").textContent = fp.activity_summary;
+    el("fp-edss").textContent = fp.edss_summary || "غير متوفر";
+
+    renderKeyList("fp-care-gaps", fp.auto_generated_care_gaps,
+      (g) => `${escapeHtml(g.description)}` + (g.suggested_action ? `<span class="meta">${escapeHtml(g.suggested_action)}</span>` : ""),
+      "لا توجد فجوات رعاية مكتشفة بناءً على البيانات المُدخلة.");
+
+    renderKeyList("fp-incidental", fp.carried_incidental_findings,
+      (f) => `${escapeHtml(f.description)}<span class="meta">المصدر: ${escapeHtml(f.domain)}</span>`,
+      "لا توجد نتائج عرضية موثّقة.");
+
+    renderKeyList("fp-differential", fp.differential_screening_alerts,
+      (a) => `${escapeHtml(a.consideration)}<span class="meta">مُثار بسبب: ${escapeHtml(a.triggered_by)}</span>`,
+      "لا توجد اعتبارات فحص تفريقي إضافية بناءً على البيانات المُدخلة.");
+
+    // مصفوفة العلاجات
+    el("matrix-note").textContent = report.treatment_options_matrix.note;
+    const tbody = el("matrix-body");
+    tbody.innerHTML = "";
+    report.treatment_options_matrix.rows.forEach((row) => {
+      const tr = document.createElement("tr");
+      if (row.documented_contraindication_in_case) tr.classList.add("contraindicated");
+      else if (row.flagged_relevant_to_this_case.length > 0) tr.classList.add("flagged");
+
+      const contraPill = row.documented_contraindication_in_case
+        ? '<span class="pill danger">مانع موثّق في الحالة</span>' : "";
+
+      tr.innerHTML = `
+        <td><strong>${escapeHtml(row.drug_class)}</strong>${contraPill}</td>
+        <td>${row.general_safety_considerations.map(escapeHtml).join("، ")}</td>
+        <td>${row.monitoring_considerations.map(escapeHtml).join("، ")}</td>
+        <td>${row.flagged_relevant_to_this_case.length
+          ? row.flagged_relevant_to_this_case.map(r => `<div>• ${escapeHtml(r)}</div>`).join("")
+          : '<span class="empty-note">لا صلة مباشرة مُكتشفة</span>'}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+
+    // مجموعات الأدلة
+    const levelLabels = {
+      guideline_recommendation: "🏛 توصيات مرجعية (McDonald / AAN / ECTRIMS-EAN)",
+      clinical_trial_registry: "🧪 تجارب سريرية مسجّلة (ClinicalTrials.gov)",
+      peer_reviewed_literature: "📄 أدب علمي منشور (PubMed / Europe PMC / OpenAlex)",
+      none_found: "ℹ️ لا يوجد دليل مطابق"
+    };
+    const groupsContainer = el("evidence-groups");
+    groupsContainer.innerHTML = "";
+    report.leveled_evidence.forEach((group) => {
+      const div = document.createElement("div");
+      div.className = "evidence-group";
+      let inner = `<h3>${levelLabels[group.level] || group.level}</h3>`;
+      inner += `<p class="caveat">${escapeHtml(group.level_caveat)}</p>`;
+
+      if (group.guideline_items && group.guideline_items.length) {
+        group.guideline_items.forEach((m) => {
+          inner += `<div class="evidence-item">
+            <strong>[${escapeHtml(m.criterion.criterion_id)}]</strong> ${escapeHtml(m.criterion.statement)}
+            <div class="meta">سبب المطابقة: ${escapeHtml(m.match_reason)} — يتطلب تحقق يدوي: ${m.criterion.requires_manual_verification ? "نعم" : "لا"}</div>
+          </div>`;
+        });
+      }
+
+      if (group.literature_items && group.literature_items.length) {
+        group.literature_items.forEach((it) => {
+          const idLabel = it.identifier_value ? `${it.identifier_type}: ${it.identifier_value}` : "بلا معرّف";
+          inner += `<div class="evidence-item">
+            <strong>${escapeHtml(it.title || "(بلا عنوان)")}</strong>
+            <div class="meta">
+              ${escapeHtml(idLabel)} ·
+              ${it.publication_year ? escapeHtml(it.publication_year) + " · " : ""}
+              ${escapeHtml(it.venue_or_registry || "")}
+              ${it.recruitment_status ? " · حالة التجنيد: " + escapeHtml(it.recruitment_status) : ""}
+              ${it.url ? ` · <a href="${encodeURI(it.url)}" target="_blank" rel="noopener">رابط المصدر</a>` : ""}
+            </div>
+          </div>`;
+        });
+      }
+
+      if ((!group.guideline_items || !group.guideline_items.length) &&
+          (!group.literature_items || !group.literature_items.length)) {
+        inner += `<p class="empty-note">لا توجد عناصر في هذا المستوى لهذا الاستعلام.</p>`;
+      }
+
+      div.innerHTML = inner;
+      groupsContainer.appendChild(div);
+    });
+
+    exportJsonBtn.disabled = false;
+    exportTextBtn.disabled = false;
+  }
+
+  function downloadBlob(filename, content, mime) {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function buildTextSummary(report) {
+    const lines = [];
+    lines.push("=== تقرير توليف أدلة — منصة MS CDSS ===");
+    lines.push("Case ID: " + report.case_id);
+    lines.push("تاريخ التوليد (UTC): " + report.generated_at_utc);
+    lines.push("");
+    lines.push(report.physician_authority_disclaimer);
+    lines.push("");
+    lines.push("-- البصمة الإكلينيكية --");
+    lines.push(report.fingerprint.disease_course_summary);
+    lines.push(report.fingerprint.activity_summary);
+    if (report.fingerprint.edss_summary) lines.push(report.fingerprint.edss_summary);
+    lines.push("");
+    lines.push("-- فجوات الرعاية --");
+    report.fingerprint.auto_generated_care_gaps.forEach(g => lines.push("- " + g.description));
+    lines.push("");
+    lines.push("-- تنبيهات فحص تفريقي --");
+    report.fingerprint.differential_screening_alerts.forEach(a => lines.push("- " + a.consideration));
+    lines.push("");
+    lines.push("-- مصفوفة الخيارات العلاجية --");
+    report.treatment_options_matrix.rows.forEach(r => {
+      lines.push(`* ${r.drug_class}` + (r.documented_contraindication_in_case ? " [مانع موثّق]" : ""));
+    });
+    lines.push("");
+    lines.push("-- الأدلة المصنَّفة --");
+    report.leveled_evidence.forEach(g => {
+      lines.push(`[${g.level}] (${g.level_caveat})`);
+      (g.guideline_items || []).forEach(m => lines.push("  - " + m.criterion.criterion_id + ": " + m.criterion.statement));
+      (g.literature_items || []).forEach(it => lines.push("  - " + (it.identifier_value || "بلا معرّف") + " — " + (it.title || "")));
+    });
+    return lines.join("\n");
+  }
+
+  runBtn.addEventListener("click", async () => {
+    hideError();
+    let payload;
+    try {
+      payload = JSON.parse(caseInput.value);
+    } catch (err) {
+      showError("تعذّر تحليل JSON المُدخل. تحقق من صحة الصيغة.\n\n" + err.message);
+      return;
+    }
+
+    runBtn.disabled = true;
+    setStatus("جارٍ تنفيذ خط الأنابيب رباعي المراحل…");
+    resultsEl.style.display = "none";
+
+    try {
+      const resp = await fetch("/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+
+      const data = await resp.json().catch(() => null);
+
+      if (!resp.ok) {
+        const detail = data && data.detail ? data.detail : ("HTTP " + resp.status);
+        const detailText = typeof detail === "string" ? detail : JSON.stringify(detail, null, 2);
+        showError("فشل الطلب (HTTP " + resp.status + "):\n\n" + detailText);
+        setStatus("");
+        return;
+      }
+
+      renderReport(data);
+      setStatus("اكتمل التحليل بنجاح.");
+    } catch (err) {
+      showError("تعذّر الاتصال بالخادم: " + err.message);
+      setStatus("");
+    } finally {
+      runBtn.disabled = false;
+    }
+  });
+
+  sampleBtn.addEventListener("click", loadSample);
+  healthBtn.addEventListener("click", checkHealth);
+
+  exportJsonBtn.addEventListener("click", () => {
+    if (!lastReport) return;
+    downloadBlob(
+      `ms-report-${lastReport.case_id}.json`,
+      JSON.stringify(lastReport, null, 2),
+      "application/json"
+    );
+  });
+
+  exportTextBtn.addEventListener("click", () => {
+    if (!lastReport) return;
+    downloadBlob(
+      `ms-report-${lastReport.case_id}.txt`,
+      buildTextSummary(lastReport),
+      "text/plain"
+    );
+  });
+
+  // التهيئة الأولية
+  loadSample();
+  checkHealth();
+})();
+</script>
+</body>
+</html>
